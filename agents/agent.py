@@ -9,8 +9,9 @@ understand  code   loads the incident, the causal map and a data overview (no mo
 plan        model  a short plan in words
 investigate model  chooses tools; code runs them on the department's MCP server
 reflect     model  writes a typed Diagnosis as strict JSON (validated by pydantic)
-respond     code   keeps only claims backed by real evidence ids, runs the outgoing privacy
-                   check, and produces the final answer
+respond     code   keeps only claims whose cited evidence shows a clear change, withdraws
+                   blame on its own department that no evidence supports, runs the
+                   outgoing privacy check, and produces the final answer
 
 The model never computes confidence in the root cause for the team: in Phase 3 that is done
 in code from the evidence. Here the agent's own confidence is recorded for scoring.
@@ -60,6 +61,8 @@ class AgentState(TypedDict, total=False):
     plan: str
     diagnosis: Optional[dict]
     rejected_claims: List[dict]
+    unsupported_claims: List[dict]
+    checks: List[str]
     reflect_attempts: int
     privacy_flags: List[str]
 
@@ -73,6 +76,31 @@ def mcp_target(config: dict):
         return config["mcp_url"]
     module, attr = config["mcp_server"].split(":")
     return getattr(importlib.import_module(module), attr)
+
+
+PRICE_METRICS = ("avg_unit_price", "unit_price", "price")
+
+
+def claim_supported(claim: dict, result: Any) -> bool:
+    """True if the cited tool result shows a clear change for this claim's metric and segment.
+
+    Rows from find_changes / compare_periods must match metric and segment and be marked
+    clear_change. Rows from price_changes support price claims for that product.
+    """
+    if not isinstance(result, dict):
+        return False
+    rows = list(result.get("changes") or []) + list(result.get("rows") or [])
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if "metric" in row:
+            if row["metric"] == claim["metric"] and row.get("segment") == claim["segment"] \
+                    and row.get("clear_change") is True:
+                return True
+        elif "product" in row and "new_price" in row:            # a price-list change
+            if claim["metric"] in PRICE_METRICS and claim["segment"] in (f"product={row['product']}", "all"):
+                return True
+    return False
 
 
 def causal_map_text(dept: str) -> str:
@@ -211,19 +239,37 @@ class DepartmentAgent:
         return {"diagnosis": diagnosis.model_dump(), "reflect_attempts": state.get("reflect_attempts", 0) + 1}
 
     async def respond(self, state: AgentState) -> AgentState:
+        """Check the model's diagnosis against the evidence, in code. The model proposes;
+        only what the tool results actually show is allowed to leave the agent."""
         d = dict(state["diagnosis"])
-        known = {e["evidence_id"] for e in state["tool_log"] if e.get("evidence_id")}
+        results = {e["evidence_id"]: e["result"] for e in state["tool_log"] if e.get("evidence_id")}
         unique = list({(c["metric"], c["segment"], c["evidence_id"]): c for c in d["claims"]}.values())
-        kept = [c for c in unique if c["evidence_id"] in known]
-        rejected = [c for c in unique if c["evidence_id"] not in known]
+        rejected = [c for c in unique if c["evidence_id"] not in results]          # made-up ids
+        cited = [c for c in unique if c["evidence_id"] in results]
+        kept = [c for c in cited if claim_supported(c, results[c["evidence_id"]])]
+        unsupported = [c for c in cited if c not in kept]                         # noise, not signal
         d["claims"] = kept
+        notes = []
+
+        if d["signal_found"] and not kept and not rejected:
+            d["signal_found"] = False               # a signal with no clear evidence is not a signal
+            notes.append("no claim matched a clear change in the evidence, so no signal is reported")
+        own_causes = self.config.get("own_causes", {})
+        if d["cause_in_my_department"] or d["suspected_cause"] in own_causes:
+            needed = own_causes.get(d["suspected_cause"], [])
+            if not any(c["metric"] in needed for c in kept):
+                notes.append(f"blamed {d['suspected_cause']} in this department without evidence on "
+                             f"{needed or 'any of its causes'}; withdrawn")
+                d["suspected_cause"], d["cause_in_my_department"] = "unknown", False
+        if not kept:
+            d["suspected_cause"] = "unknown" if d["cause_in_my_department"] else d["suspected_cause"]
+
         flags = outgoing_violations(json.dumps(d))
         if flags:                                   # never let personal data leave the agent
             d["summary"] = "[withheld by outgoing privacy check]"
             d["claims"] = [c for c in kept if not outgoing_violations(json.dumps(c))]
-        if d["signal_found"] and not d["claims"] and not rejected:
-            d["signal_found"] = False               # a signal with no evidence is not a signal
-        return {"diagnosis": d, "rejected_claims": rejected, "privacy_flags": flags}
+        return {"diagnosis": d, "rejected_claims": rejected, "unsupported_claims": unsupported,
+                "checks": notes, "privacy_flags": flags}
 
     # ------------------------------------------------------------------ entry point
     async def investigate_incident(self, incident: Incident) -> dict:
@@ -247,6 +293,8 @@ class DepartmentAgent:
                           "error": e["result"].get("error") if isinstance(e["result"], dict) else None}
                          for e in state["tool_log"]],
             "rejected_claims": state.get("rejected_claims", []),
+            "unsupported_claims": state.get("unsupported_claims", []),
+            "checks": state.get("checks", []),
             "privacy_flags": state.get("privacy_flags", []),
             "llm_calls": self.llm.stats.calls - calls_before,
             "tokens": self.llm.stats.total_tokens - tokens_before,

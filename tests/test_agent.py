@@ -79,9 +79,10 @@ def test_minimize_refuses_restricted_fields_and_suppresses_small_groups():
 
 
 # ---------------------------------------------------------------- with the database
-@pytest.fixture(scope="module")
+@pytest.fixture
 def loaded_scenario():
-    """Load a scenario with a paused North campaign (as sim_writer); skip if no database."""
+    """Load a scenario with a paused North campaign (as sim_writer); skip if no database.
+    Loaded per test: other tests load different scenarios into the same database."""
     psycopg = pytest.importorskip("psycopg")
     from sim.db import connect_sim_writer, write_result
     from sim.engine import run
@@ -98,14 +99,25 @@ def loaded_scenario():
 INCIDENT = dict(text="Company profit is down 50%.", baseline=(26, 39), current=(40, 59))
 
 
-def cite_first_evidence(messages):
-    """A scripted 'model' that writes a diagnosis citing the evidence id it was shown."""
-    ids = re.findall(r"sales-ev-\d+", messages[-1]["content"])
-    return json.dumps({"signal_found": True, "claims": [{
-        "metric": "orders", "segment": "region=North", "change_pct": -45.0,
-        "period": "days 40-59 vs 26-39", "confidence": 0.8, "evidence_id": ids[-1]}],
-        "suspected_cause": "marketing.campaign_active", "cause_in_my_department": False,
-        "confidence": 0.6, "summary": "North orders fell sharply while prices did not change."})
+def evidence_of(messages, tool):
+    return re.findall(r"(sales-ev-\d+) \(" + tool + r"\)", messages[-1]["content"])[-1]
+
+
+def diagnosis(**overrides):
+    d = {"signal_found": True, "claims": [], "suspected_cause": "marketing.campaign_active",
+         "cause_in_my_department": False, "confidence": 0.6, "summary": "test"}
+    return json.dumps({**d, **overrides})
+
+
+def claim(metric, segment, evidence_id, change=-45.0):
+    return {"metric": metric, "segment": segment, "change_pct": change,
+            "period": "days 40-59 vs 26-39", "confidence": 0.8, "evidence_id": evidence_id}
+
+
+def cite_find_changes(messages):
+    """A scripted 'model' that claims the North drop, citing the find_changes evidence."""
+    return diagnosis(claims=[claim("orders", "region=North", evidence_of(messages, "find_changes"))],
+                     summary="North orders fell sharply while prices did not change.")
 
 
 @pytest.mark.db
@@ -115,7 +127,7 @@ def test_sales_agent_end_to_end(loaded_scenario):
         call_tool("find_changes"),                       # windows filled in from the incident
         call_tool("price_changes"),
         "North orders dropped about 45%; prices did not change.",
-        cite_first_evidence,
+        cite_find_changes,
     ])
     result = asyncio.run(DepartmentAgent("sales", llm).investigate_incident(Incident(**INCIDENT)))
     tools = [t["tool"] for t in result["tool_log"]]
@@ -218,3 +230,32 @@ def test_find_changes_reports_nothing_when_sales_is_unaffected():
             return json.loads(r.content[0].text)
     out = asyncio.run(go())
     assert out["changes"] == [] and "No sales metric" in out["note"]
+
+
+@pytest.mark.db
+def test_claims_the_evidence_does_not_show_are_dropped(loaded_scenario):
+    """Citing a real evidence id is not enough: the evidence must show a clear change."""
+    def noise_claims(messages):
+        ev = evidence_of(messages, "compare_periods")
+        return diagnosis(claims=[claim("gross_sales", "region=West", ev, -3.0)])   # West did not change
+    llm = make_llm(["plan", call_tool("compare_periods", metric="gross_sales", group_by="region"),
+                    "West is a bit down.", noise_claims])
+    result = asyncio.run(DepartmentAgent("sales", llm).investigate_incident(Incident(**INCIDENT)))
+    d = result["diagnosis"]
+    assert d["claims"] == [] and len(result["unsupported_claims"]) == 1
+    assert d["signal_found"] is False            # no clear evidence, so the agent abstains
+
+
+@pytest.mark.db
+def test_blaming_own_department_needs_evidence(loaded_scenario):
+    """North orders fell (true), but nothing shows a price change, so blaming prices is withdrawn."""
+    def blame_prices(messages):
+        ev = evidence_of(messages, "find_changes")
+        return diagnosis(claims=[claim("orders", "region=North", ev)],
+                         suspected_cause="sales.unit_price", cause_in_my_department=True)
+    llm = make_llm(["plan", call_tool("find_changes"), call_tool("price_changes"), "done", blame_prices])
+    result = asyncio.run(DepartmentAgent("sales", llm).investigate_incident(Incident(**INCIDENT)))
+    d = result["diagnosis"]
+    assert d["signal_found"] and len(d["claims"]) == 1
+    assert d["suspected_cause"] == "unknown" and d["cause_in_my_department"] is False
+    assert any("withdrawn" in note for note in result["checks"])

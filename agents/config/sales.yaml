@@ -4,6 +4,10 @@ display_name: Sales
 mcp_server: mcp_servers.sales.server:mcp
 mcp_url: null                 # e.g. http://127.0.0.1:8101/mcp to use the HTTP server
 max_tool_calls: 6
+# Causes inside this department, and the claim metrics that can support blaming them.
+# Blame on a cause here is withdrawn unless a claim on one of these metrics checks out.
+own_causes:
+  sales.unit_price: [avg_unit_price, unit_price, price]
 role: |
   You are the Sales department's analyst at a small online retailer. You can see only Sales
   data: orders by day, region and product, order outcomes (cancelled at checkout, refunded,
