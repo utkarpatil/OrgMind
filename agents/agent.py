@@ -32,7 +32,7 @@ from mcp import Client
 from llm.client import LLM
 from llm.tape import Tape
 from mcp_servers.base import INVESTIGATION_META_KEY
-from sim.causal_map import EDGES, NODES
+from sim.causal_map import EDGES, NODES, root_candidates
 
 from .schemas import Diagnosis, outgoing_violations
 
@@ -81,7 +81,8 @@ def causal_map_text(dept: str) -> str:
     edges = [f"  {a} -> {b} ({'+' if s > 0 else '-'})" for a, b, s in EDGES]
     return ("Company cause-and-effect map.\nNodes in your department:\n" + "\n".join(mine) +
             "\nNodes in other departments:\n" + "\n".join(others) +
-            "\nLinks (cause -> effect, + same direction, - opposite):\n" + "\n".join(edges))
+            "\nLinks (cause -> effect, + same direction, - opposite):\n" + "\n".join(edges) +
+            "\nPossible root causes (where a problem can start): " + ", ".join(root_candidates()))
 
 
 class DepartmentAgent:
@@ -203,7 +204,7 @@ class DepartmentAgent:
                "Write your diagnosis as JSON. Evidence ids you may cite: " + ", ".join(evidence) + ".\n"
                "signal_found: did your data change in a way that relates to the incident? "
                "claims: up to 4 of the clearest changes, each citing the evidence_id that showed it. "
-               "suspected_cause: the causal-map node most likely to be the root cause "
+               "suspected_cause: the possible root cause most likely behind the incident "
                "(it may be in another department; use \"unknown\" if you cannot tell). "
                "cause_in_my_department: is that root cause inside your department?" + note}
         diagnosis = self.llm.chat_json(state["messages"] + [ask], Diagnosis)
@@ -212,8 +213,9 @@ class DepartmentAgent:
     async def respond(self, state: AgentState) -> AgentState:
         d = dict(state["diagnosis"])
         known = {e["evidence_id"] for e in state["tool_log"] if e.get("evidence_id")}
-        kept = [c for c in d["claims"] if c["evidence_id"] in known]
-        rejected = [c for c in d["claims"] if c["evidence_id"] not in known]
+        unique = list({(c["metric"], c["segment"], c["evidence_id"]): c for c in d["claims"]}.values())
+        kept = [c for c in unique if c["evidence_id"] in known]
+        rejected = [c for c in unique if c["evidence_id"] not in known]
         d["claims"] = kept
         flags = outgoing_violations(json.dumps(d))
         if flags:                                   # never let personal data leave the agent

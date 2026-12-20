@@ -19,6 +19,8 @@ from agents.agent import Incident
 BASELINE_DAYS = 14
 WINDOW_DAYS = 7
 DROP_THRESHOLD = 0.85
+LOOKBACK_DAYS = 10
+MIN_BEFORE = 7            # never date an onset so early that there is no baseline to compare
 
 
 def _mean(xs: List[float]) -> float:
@@ -34,8 +36,11 @@ def find_onset(series: List[float]) -> Optional[int]:
     for day in range(BASELINE_DAYS, len(series) - WINDOW_DAYS + 1):
         before = _mean(series[day - BASELINE_DAYS:day])
         if before > 0 and _mean(series[day:day + WINDOW_DAYS]) < DROP_THRESHOLD * before:
-            lo, hi = day - BASELINE_DAYS, min(len(series), day + BASELINE_DAYS)
-            return min(range(day, day + WINDOW_DAYS),
+            # A mild fault may only trip the trigger days after it began, so the exact onset
+            # is searched for up to LOOKBACK_DAYS before the trigger day as well as after it.
+            first = max(MIN_BEFORE, day - LOOKBACK_DAYS)
+            lo, hi = max(0, first - BASELINE_DAYS), min(len(series), day + BASELINE_DAYS)
+            return min(range(first, day + WINDOW_DAYS),
                        key=lambda t: _sse(series[lo:t]) + _sse(series[t:hi]))
     return None
 

@@ -1,0 +1,4 @@
+# Qwen3 8B with a 16k-token context window (Ollama often defaults to a much smaller one).
+# Build with: ollama create qwen3-orgmind -f llm/models/qwen3-orgmind.Modelfile
+FROM qwen3:8b
+PARAMETER num_ctx 16384

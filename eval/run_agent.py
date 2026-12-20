@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 from pathlib import Path
 
 from agents.agent import DepartmentAgent
@@ -36,6 +37,8 @@ def main(argv=None) -> int:
     ap.add_argument("--fault-day", type=int, default=40)
     ap.add_argument("--replay", type=Path, help="replay a recorded tape instead of calling the model")
     args = ap.parse_args(argv)
+    for noisy in ("httpx", "httpx2", "mcp", "openai"):     # one log line per request is too much
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
     fault = FAULTS[args.fault].sample(rng_for(args.seed, "variant"), args.split, args.fault_day)
     sim = run(args.seed, args.days, fault)

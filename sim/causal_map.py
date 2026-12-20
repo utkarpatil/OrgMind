@@ -55,6 +55,13 @@ EDGES = [
 ]
 
 
+def root_candidates() -> list:
+    """Nodes nothing else on the map feeds into: the places a problem can start.
+    Everything else (orders, revenue, profit...) is an effect, never a root cause."""
+    has_cause = {b for _, b, _ in EDGES}
+    return [n for n in NODES if n not in has_cause]
+
+
 def reaches(src: str, dst: str) -> bool:
     """True if effects can travel from src to dst along the map."""
     frontier, seen = [src], {src}

@@ -114,3 +114,40 @@ def pct_change(before: Optional[float], after: Optional[float]) -> Optional[floa
 
 def mean_per_day(total: float, start: int, end: int) -> float:
     return total / max(1, end - start + 1)
+
+
+# A change counts as "clear" when it is this many standard errors from zero. Tools scan ~100
+# segment x metric pairs at once, so the bar is set high to keep chance findings out.
+CLEAR_CHANGE_Z = 4.0
+# ...or when this many days are each that far outside the baseline range (bursty problems).
+# Three, because across ~100 pairs and 20 days one or two such days can happen by chance.
+MIN_SPIKE_DAYS = 3
+
+
+def noise_z(before: List[float], after: List[float]) -> Optional[float]:
+    """How many standard errors separate the two periods' daily means (Welch's t).
+    Lets an agent tell a real shift from ordinary day-to-day variation."""
+    before = [x for x in before if x is not None]
+    after = [x for x in after if x is not None]
+    if len(before) < 3 or len(after) < 3:
+        return None
+    mb, ma = sum(before) / len(before), sum(after) / len(after)
+    vb = sum((x - mb) ** 2 for x in before) / (len(before) - 1)
+    va = sum((x - ma) ** 2 for x in after) / (len(after) - 1)
+    se = (vb / len(before) + va / len(after)) ** 0.5
+    if se == 0:
+        return 0.0 if ma == mb else (99.0 if ma > mb else -99.0)
+    return round((ma - mb) / se, 1)
+
+
+def spike_days(before: List[float], after: List[float], k: float = CLEAR_CHANGE_Z) -> int:
+    """Days in the current period more than k baseline standard deviations from the baseline
+    mean. Catches problems that come in bursts (a few days of stock-outs) which a comparison
+    of averages dilutes. Under normal variation even one such day is very unlikely."""
+    before = [x for x in before if x is not None]
+    if len(before) < 3:
+        return 0
+    m = sum(before) / len(before)
+    sd = (sum((x - m) ** 2 for x in before) / (len(before) - 1)) ** 0.5
+    floor = 0.02 * abs(m) or 1e-9          # a perfectly flat baseline must not make every wiggle a spike
+    return sum(1 for x in after if x is not None and abs(x - m) > k * max(sd, floor))

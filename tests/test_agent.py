@@ -175,3 +175,46 @@ def test_sales_server_cannot_read_other_departments(loaded_scenario):
     psycopg = pytest.importorskip("psycopg")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         SALES.query("SELECT count(*) FROM hr.employees")
+
+
+# ---------------------------------------------------------------- telling signal from noise
+def test_noise_z_and_spike_days():
+    from mcp_servers.base import noise_z, spike_days
+    flat = [100, 104, 97, 101, 99, 103, 96, 100]
+    assert abs(noise_z(flat, [101, 98, 102, 100, 99, 103])) < 2
+    assert noise_z(flat, [60, 62, 58, 61, 59, 60]) < -10
+    assert spike_days(flat, [100, 400, 99, 450, 101, 380]) == 3
+    assert spike_days(flat, [101, 98, 102, 100]) == 0
+
+
+def test_only_root_causes_can_be_blamed():
+    from sim.causal_map import root_candidates
+    base = dict(signal_found=True, claims=[], cause_in_my_department=True, confidence=0.5, summary="")
+    with pytest.raises(Exception):
+        Diagnosis(suspected_cause="sales.orders", **base)        # an effect, not a cause
+    for node in root_candidates():
+        Diagnosis(suspected_cause=node, **base)
+    assert "finance.profit" not in root_candidates()
+
+
+@pytest.mark.db
+def test_find_changes_reports_nothing_when_sales_is_unaffected():
+    """Ad fraud lives in marketing and finance; sales data must show no clear change."""
+    from mcp import Client
+    from mcp_servers.sales.server import mcp
+    from sim.db import connect_sim_writer, write_result
+    from sim.engine import run
+    from sim.faults import FAULTS
+    try:
+        with connect_sim_writer() as conn:
+            write_result(conn, run(7, 60, FAULTS["ad_fraud"](start_day=40)))
+    except Exception as e:
+        pytest.skip(f"database not available: {e}")
+
+    async def go():
+        async with Client(mcp) as c:
+            r = await c.call_tool("find_changes", {"baseline_start": 26, "baseline_end": 39,
+                                                   "current_start": 40, "current_end": 59})
+            return json.loads(r.content[0].text)
+    out = asyncio.run(go())
+    assert out["changes"] == [] and "No sales metric" in out["note"]

@@ -11,7 +11,8 @@ from typing import Dict, List, Literal, Optional
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from mcp_servers.base import Department, mean_per_day, pct_change
+from mcp_servers.base import (CLEAR_CHANGE_Z, MIN_SPIKE_DAYS, Department, mean_per_day, noise_z,
+                               pct_change, spike_days)
 
 SALES = Department("sales", "sales_mcp", "SALES_DB_PASSWORD")
 
@@ -79,13 +80,25 @@ def _segments(cells: List[dict], group_by: str) -> Dict[str, List[dict]]:
     return out
 
 
+def _daily(cells: List[dict], metric: str, start: int, end: int) -> List[Optional[float]]:
+    by_day: Dict[int, List[dict]] = {}
+    for c in cells:
+        by_day.setdefault(c["day"], []).append(c)
+    return [_metrics(by_day.get(d, []), d, d)[metric] for d in range(start, end + 1)]
+
+
 def _compare(metric: str, group_by: str, b0: int, b1: int, c0: int, c1: int) -> List[dict]:
     base, cur = _segments(_cells(b0, b1), group_by), _segments(_cells(c0, c1), group_by)
     rows = []
     for seg in sorted(set(base) | set(cur)):
         mb, mc = _metrics(base.get(seg, []), b0, b1), _metrics(cur.get(seg, []), c0, c1)
+        daily_b = _daily(base.get(seg, []), metric, b0, b1)
+        daily_c = _daily(cur.get(seg, []), metric, c0, c1)
+        z, spikes = noise_z(daily_b, daily_c), spike_days(daily_b, daily_c)
         row = {"segment": seg, "metric": metric, "baseline": mb[metric], "current": mc[metric],
                "change_pct": pct_change(mb[metric], mc[metric]),
+               "noise_z": z, "spike_days": spikes,
+               "clear_change": (z is not None and abs(z) >= CLEAR_CHANGE_Z) or spikes >= MIN_SPIKE_DAYS,
                "n_records": min(mb["n_records"], mc["n_records"])}
         if metric in RATE_METRICS and mb[metric] is not None and mc[metric] is not None:
             row["change_points"] = round((mc[metric] - mb[metric]) * 100, 1)   # e.g. 2% -> 9% is +7 points
@@ -94,8 +107,9 @@ def _compare(metric: str, group_by: str, b0: int, b1: int, c0: int, c1: int) -> 
 
 
 def _material(row: dict) -> bool:
-    """Big enough to matter: rates must move 2+ percentage points, other metrics 5%+."""
-    if row["change_pct"] is None or row["n_records"] < 30:
+    """Real and big enough to matter: clearly outside day-to-day noise, and rates must move
+    2+ percentage points, other metrics 5%+."""
+    if row["change_pct"] is None or row["n_records"] < 30 or not row["clear_change"]:
         return False
     if row["metric"] in RATE_METRICS:
         return abs(row.get("change_points", 0)) >= 2
@@ -126,7 +140,10 @@ def find_changes(baseline_start: int, baseline_end: int, current_start: int, cur
                  ctx: Context, top: int = 8) -> dict:
     """Scan every sales metric, overall and per region and per product, and return the largest
     changes between a baseline period and the current period (days are inclusive).
-    The best first tool for finding where sales changed."""
+    Only clear changes are listed: ones well outside normal day-to-day variation (noise_z is
+    how many standard errors the change is from zero; spike_days counts days far outside the
+    baseline range, for problems that come in bursts). An empty list means sales data shows
+    no real change. The best first tool for finding where sales changed."""
     changes = []
     for group_by in ("none", "region", "product"):
         for metric in METRICS:
@@ -135,7 +152,8 @@ def find_changes(baseline_start: int, baseline_end: int, current_start: int, cur
                     changes.append(row)
     changes.sort(key=_impact, reverse=True)
     args = {"baseline": [baseline_start, baseline_end], "current": [current_start, current_end], "top": top}
-    return SALES.respond(ctx, "find_changes", args, {"changes": changes[:max(1, min(top, 20))]})
+    note = "" if changes else "No sales metric changed by more than normal day-to-day variation."
+    return SALES.respond(ctx, "find_changes", args, {"changes": changes[:max(1, min(top, 20))], "note": note})
 
 
 @mcp.tool()
@@ -143,7 +161,8 @@ def compare_periods(metric: Metric, group_by: Literal["none", "region", "product
                     baseline_start: int, baseline_end: int, current_start: int, current_end: int,
                     ctx: Context) -> dict:
     """Compare one metric between a baseline period and the current period, overall or split by
-    region or by product. change_pct is the percentage change from baseline to current."""
+    region or by product. change_pct is the percentage change from baseline to current;
+    clear_change says whether it is well outside normal day-to-day variation."""
     rows = _compare(metric, group_by, baseline_start, baseline_end, current_start, current_end)
     args = {"metric": metric, "group_by": group_by, "baseline": [baseline_start, baseline_end],
             "current": [current_start, current_end]}
