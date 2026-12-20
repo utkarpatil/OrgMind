@@ -1,24 +1,24 @@
 """Loads a simulation result into Postgres, logged in as sim_writer."""
 from __future__ import annotations
 
-import os
-
 import psycopg
 from psycopg.types.json import Jsonb
+
+from common import env
 
 from .causal_map import EDGES, NODES
 from .engine import TABLE_COLUMNS, SimResult
 
 
 def dsn(user: str, password: str) -> str:
-    host = os.environ.get("DB_HOST", "localhost")
-    port = os.environ.get("DB_PORT", "5432")
-    name = os.environ.get("DB_NAME", "orgmind")
+    host = env.get("DB_HOST", "localhost")
+    port = env.get("DB_PORT", "5432")
+    name = env.get("DB_NAME", "orgmind")
     return f"host={host} port={port} dbname={name} user={user} password={password}"
 
 
 def connect_sim_writer() -> psycopg.Connection:
-    return psycopg.connect(dsn("sim_writer", os.environ["SIM_DB_PASSWORD"]))
+    return psycopg.connect(dsn("sim_writer", env.require("SIM_DB_PASSWORD")))
 
 
 def write_result(conn: psycopg.Connection, result: SimResult) -> None:
