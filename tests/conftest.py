@@ -4,6 +4,10 @@ import os
 
 import pytest
 
+from common.env import load_env
+
+load_env()   # on the Mac, read passwords from .env; in Docker they are already set
+
 ROLE_PASSWORD_ENV = {
     "postgres": "POSTGRES_PASSWORD",
     "sim_writer": "SIM_DB_PASSWORD",
