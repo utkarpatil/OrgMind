@@ -1,0 +1,37 @@
+name: orgmind
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    env_file: .env
+    environment:
+      POSTGRES_DB: orgmind
+      POSTGRES_USER: postgres
+    ports:
+      - "127.0.0.1:5432:5432"   # reachable from this Mac only
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orgmind"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Python toolbox: simulator CLI and tests. Not started by `up`; use `docker compose run --rm tools ...`.
+  tools:
+    build: .
+    profiles: ["tools"]
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: orgmind
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - .:/app
+
+volumes:
+  pgdata:
