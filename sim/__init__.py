@@ -1,0 +1,1 @@
+"""OrgMind company simulator."""
