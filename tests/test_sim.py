@@ -11,6 +11,8 @@ from sim.faults import FAULTS
 
 SEED, DAYS, FAULT_DAY = 11, 60, 35
 AFTER = (FAULT_DAY + 5, DAYS)          # window where the fault's effect has built up
+HURT = 0.9    # a fault must cut profit by 10%+; healthy daily noise is about +/-8%,
+              # so over 15+ days a 10% drop is far outside luck (see test_incident.py)
 
 
 def mean(kpis, key, start, end):
@@ -45,7 +47,7 @@ def test_different_seeds_differ():
 
 def test_baseline_is_healthy_and_stable(baseline):
     k = baseline.kpis
-    assert mean(k, "profit", 0, DAYS) > 1000
+    assert mean(k, "profit", 0, DAYS) > 5000
     first, second = mean(k, "revenue", 0, DAYS // 2), mean(k, "revenue", DAYS // 2, DAYS)
     assert abs(second / first - 1) < 0.10
     assert sum(r["refunds"] for r in k) == 0
@@ -68,7 +70,7 @@ def test_fault_does_not_change_the_past(baseline, faulted, fault_type):
 def test_fault_hurts_profit(baseline, faulted, fault_type):
     healthy = mean(baseline.kpis, "profit", *AFTER)
     broken = mean(faulted[fault_type].kpis, "profit", *AFTER)
-    assert broken < 0.8 * healthy, f"{fault_type}: profit {healthy:.0f} -> {broken:.0f}"
+    assert broken < HURT * healthy, f"{fault_type}: profit {healthy:.0f} -> {broken:.0f}"
 
 
 @pytest.mark.parametrize("fault_type", list(FAULTS))
@@ -77,7 +79,7 @@ def test_every_variant_hurts_profit(baseline, fault_type, split):
     healthy = mean(baseline.kpis, "profit", *AFTER)
     for i, _ in enumerate(FAULTS[fault_type].variants(split)):
         broken = mean(run(SEED, DAYS, make(fault_type, split, variant=i)).kpis, "profit", *AFTER)
-        assert broken < 0.8 * healthy, f"{fault_type} {split} variant {i}"
+        assert broken < HURT * healthy, f"{fault_type} {split} variant {i}"
 
 
 @pytest.mark.parametrize("fault_type", list(FAULTS))

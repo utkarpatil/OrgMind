@@ -104,14 +104,14 @@ NoFault = Fault
 @dataclass
 class CampaignPaused(Fault):
     type: ClassVar[str] = "campaign_paused"
-    description: ClassVar[str] = "A search ad campaign is paused by mistake in one region"
+    description: ClassVar[str] = "All ad campaigns in one region are paused by mistake"
     root_dept: ClassVar[str] = "marketing"
     root_node: ClassVar[str] = "marketing.campaign_active"
     signal_depts: ClassVar[Tuple[str, ...]] = ("marketing", "sales", "finance")
     fix_action: ClassVar[str] = "resume_campaign"
 
     region: str = "North"
-    channel: str = "search"
+    channel: str = "all"            # "all", or a single channel such as "search"
 
     def split(self) -> str:
         return "train" if self.region in ("North", "South") else "test"
@@ -119,10 +119,10 @@ class CampaignPaused(Fault):
     @classmethod
     def variants(cls, split: str) -> List[dict]:
         regions = ("North", "South") if split == "train" else ("East", "West")
-        return [{"region": r, "channel": "search"} for r in regions]
+        return [{"region": r, "channel": "all"} for r in regions]
 
     def campaign_paused(self, day, region, channel):
-        return self.active(day) and region == self.region and channel == self.channel
+        return self.active(day) and region == self.region and self.channel in ("all", channel)
 
 
 @dataclass
@@ -161,7 +161,7 @@ class AdFraud(Fault):
 
     region: str = "North"
     channel: str = "social"
-    multiplier: float = 4.0
+    multiplier: float = 5.0
 
     def split(self) -> str:
         return "train" if self.region in ("North", "East") else "test"
@@ -169,7 +169,7 @@ class AdFraud(Fault):
     @classmethod
     def variants(cls, split: str) -> List[dict]:
         regions = ("North", "East") if split == "train" else ("South", "West")
-        mults = (4.0, 5.0) if split == "train" else (4.5, 6.0)
+        mults = (5.0, 6.0) if split == "train" else (5.5, 7.0)
         return [{"region": r, "channel": "social", "multiplier": m} for r in regions for m in mults]
 
     def fraud_multiplier(self, day, region, channel):
@@ -237,14 +237,14 @@ class StaffQuit(Fault):
     signal_depts: ClassVar[Tuple[str, ...]] = ("hr", "ops", "finance", "sales")
     fix_action: ClassVar[str] = "hire_temporary_staff"
 
-    count: int = 4
+    count: int = 12
 
     def split(self) -> str:
-        return "train" if self.count in (4, 5) else "test"
+        return "train" if self.count in (12, 15) else "test"
 
     @classmethod
     def variants(cls, split: str) -> List[dict]:
-        return [{"count": c} for c in ((4, 5) if split == "train" else (6,))]
+        return [{"count": c} for c in ((12, 15) if split == "train" else (18,))]
 
     def warehouse_departures(self, day):
         return self.count if day == self.start_day else 0
@@ -254,7 +254,7 @@ class StaffQuit(Fault):
 
     def warehouse_temp_hires(self, day):
         # extra hands to clear the orders that piled up while the warehouse was short-staffed
-        return 3 if self.fix_day is not None and day == self.fix_day else 0
+        return 9 if self.fix_day is not None and day == self.fix_day else 0
 
 
 FAULTS: Dict[str, type] = {

@@ -1,6 +1,8 @@
 """Constants that define the simulated company in its healthy state.
 
-Rough daily picture with no fault: ~175 orders, ~280 units, ~$18k revenue, ~$2k profit.
+Rough daily picture with no fault: ~525 orders, ~840 units, ~$54k revenue, ~$14k profit.
+The business is sized so that daily profit noise (about +/-10%) is clearly smaller than
+the damage any fault does; a thin-margin, low-volume company made faults hard to tell from luck.
 """
 from __future__ import annotations
 
@@ -18,9 +20,9 @@ class Product:
 
 
 PRODUCTS = {
-    "A": Product(base_price=40.0, unit_cost=20.0, supplier="Acme Supply", mix=0.50),
-    "B": Product(base_price=75.0, unit_cost=38.0, supplier="Acme Supply", mix=0.35),
-    "C": Product(base_price=120.0, unit_cost=62.0, supplier="Borealis Parts", mix=0.15),
+    "A": Product(base_price=40.0, unit_cost=17.0, supplier="Acme Supply", mix=0.50),
+    "B": Product(base_price=75.0, unit_cost=32.0, supplier="Acme Supply", mix=0.35),
+    "C": Product(base_price=120.0, unit_cost=52.0, supplier="Borealis Parts", mix=0.15),
 }
 
 
@@ -33,11 +35,11 @@ class Channel:
 
 
 CHANNELS = {
-    "search": Channel(daily_budget=300.0, cpc=1.5, ctr=0.04, conversion=0.10),
-    "social": Channel(daily_budget=200.0, cpc=0.8, ctr=0.012, conversion=0.015),
+    "search": Channel(daily_budget=900.0, cpc=1.5, ctr=0.04, conversion=0.10),
+    "social": Channel(daily_budget=600.0, cpc=0.8, ctr=0.012, conversion=0.015),
 }
 
-ORGANIC_ORDERS_PER_REGION = 20.0
+ORGANIC_ORDERS_PER_REGION = 60.0
 PRICE_ELASTICITY = 0.6           # demand ~ (base_price / price) ** elasticity
 QTY_WEIGHTS = ((1, 0.55), (2, 0.30), (3, 0.15))
 AVG_QTY = sum(q * w for q, w in QTY_WEIGHTS)
@@ -56,17 +58,17 @@ WALKAWAY_PER_DAY = 0.15          # chance a customer gives up, per day of delive
 WALKAWAY_MAX = 0.6
 SHIPPING_COST_PER_UNIT = 1.2
 
-N_CUSTOMERS = 2000
-STARTING_CASH = 250_000.0
+N_CUSTOMERS = 6000
+STARTING_CASH = 750_000.0
 
 # team -> (headcount, base salary)
 TEAMS = {
-    "warehouse": (10, 38_000),
-    "sales": (6, 60_000),
-    "marketing": (4, 65_000),
-    "finance": (3, 70_000),
-    "operations": (3, 62_000),
-    "hr": (2, 58_000),
+    "warehouse": (30, 38_000),
+    "sales": (12, 60_000),
+    "marketing": (8, 65_000),
+    "finance": (6, 70_000),
+    "operations": (6, 62_000),
+    "hr": (4, 58_000),
 }
 
 
