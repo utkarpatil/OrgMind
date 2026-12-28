@@ -4,8 +4,9 @@
 
 Serves an Agent Card at /.well-known/agent-card.json and A2A over JSON-RPC at /. Requests
 must be one of the typed forms in mesh/messages.py; anything else, including free text, is
-rejected without reaching the model. Over the network, callers also need A2A_TOKEN, which only
-the coordinator has, so nobody else can send an agent work or feed its memory false lessons.
+rejected without reaching the model. Over the network, callers also need this
+agent's own token (<DEPT>_A2A_TOKEN). Only the coordinator holds all five, so nobody else, not
+even another department's agent, can send it work or feed its memory false lessons.
 """
 from __future__ import annotations
 
@@ -135,7 +136,7 @@ def main() -> None:
     a = ap.parse_args()
     port = a.port or PORTS[a.dept]
     app = DepartmentService(a.dept).app(a.public_url or f"http://127.0.0.1:{port}/")
-    uvicorn.run(BearerGate(app, env.require("A2A_TOKEN")), host=a.host, port=port, log_level="warning")
+    uvicorn.run(BearerGate(app, env.require(f"{a.dept.upper()}_A2A_TOKEN")), host=a.host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,11 @@
-FROM python:3.12-slim
+FROM node:26-slim AS dashboard
+WORKDIR /dashboard
+COPY dashboard/package.json dashboard/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY dashboard/ ./
+RUN npm run build
 
+FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app
 
@@ -9,4 +15,6 @@ RUN pip install --no-cache-dir "psycopg[binary]>=3.2,<4" "mcp>=2.4,<3" "langgrap
     "fastapi>=0.169,<1" "uvicorn[standard]>=0.58,<1" "pytest>=8,<9"
 
 COPY . .
+COPY --from=dashboard /dashboard/dist dashboard/dist
+USER nobody
 CMD ["python", "-m", "sim.run", "--help"]

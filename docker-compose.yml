@@ -1,4 +1,32 @@
+# The whole company with one command:  docker compose up -d --build   ->  http://localhost:8000
+#
+#   db  <-- data network -->  mcp-<dept>  <-- one private network each -->  agent-<dept>
+#                             api (coordinator + dashboard)  <-- mesh network --> agents
+#
+# Each container is given only its own secrets, and an agent has no route to the database or
+# to another department's data server. The AI model runs in Ollama on the Mac itself, because
+# containers cannot use the Mac's GPU.
 name: orgmind
+
+x-app: &app
+  image: orgmind-app
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+
+x-db-env: &db-env
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: orgmind
+
+x-agent-env: &agent-env
+  AGENT_HOST: 0.0.0.0
+  LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+  LLM_BASE_URL: ${LLM_DOCKER_URL:-http://host.docker.internal:11434/v1}
+  LLM_MODEL: ${LLM_MODEL:-qwen3-orgmind}
+  LLM_API_KEY: ${LLM_API_KEY:-ollama}
 
 services:
   db:
@@ -12,26 +40,119 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks: [data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d orgmind"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orgmind -h 127.0.0.1"]
       interval: 2s
       timeout: 3s
       retries: 30
 
+  # ---------------------------------------------------------------- department data servers
+  mcp-finance:
+    <<: *app
+    command: python -m mcp_servers.finance
+    environment: {<<: *db-env, MCP_HOST: 0.0.0.0, FINANCE_DB_PASSWORD: "${FINANCE_DB_PASSWORD}", FINANCE_MCP_TOKEN: "${FINANCE_MCP_TOKEN}"}
+    networks: [data, finance]
+    depends_on: {db: {condition: service_healthy}}
+  mcp-sales:
+    <<: *app
+    command: python -m mcp_servers.sales
+    environment: {<<: *db-env, MCP_HOST: 0.0.0.0, SALES_DB_PASSWORD: "${SALES_DB_PASSWORD}", SALES_MCP_TOKEN: "${SALES_MCP_TOKEN}"}
+    networks: [data, sales]
+    depends_on: {db: {condition: service_healthy}}
+  mcp-marketing:
+    <<: *app
+    command: python -m mcp_servers.marketing
+    environment: {<<: *db-env, MCP_HOST: 0.0.0.0, MARKETING_DB_PASSWORD: "${MARKETING_DB_PASSWORD}", MARKETING_MCP_TOKEN: "${MARKETING_MCP_TOKEN}"}
+    networks: [data, marketing]
+    depends_on: {db: {condition: service_healthy}}
+  mcp-ops:
+    <<: *app
+    command: python -m mcp_servers.ops
+    environment: {<<: *db-env, MCP_HOST: 0.0.0.0, OPS_DB_PASSWORD: "${OPS_DB_PASSWORD}", OPS_MCP_TOKEN: "${OPS_MCP_TOKEN}"}
+    networks: [data, ops]
+    depends_on: {db: {condition: service_healthy}}
+  mcp-hr:
+    <<: *app
+    command: python -m mcp_servers.hr
+    environment: {<<: *db-env, MCP_HOST: 0.0.0.0, HR_DB_PASSWORD: "${HR_DB_PASSWORD}", HR_MCP_TOKEN: "${HR_MCP_TOKEN}"}
+    networks: [data, hr]
+    depends_on: {db: {condition: service_healthy}}
+
+  # ---------------------------------------------------------------- department agents
+  agent-finance:
+    <<: *app
+    command: python -m mesh.agent_service finance
+    environment: {<<: *agent-env, AGENT_PUBLIC_URL: "http://agent-finance:8201/", FINANCE_A2A_TOKEN: "${FINANCE_A2A_TOKEN}", FINANCE_MCP_URL: "http://mcp-finance:8102/mcp", FINANCE_MCP_TOKEN: "${FINANCE_MCP_TOKEN}"}
+    networks: [mesh, finance]
+  agent-sales:
+    <<: *app
+    command: python -m mesh.agent_service sales
+    environment: {<<: *agent-env, AGENT_PUBLIC_URL: "http://agent-sales:8202/", SALES_A2A_TOKEN: "${SALES_A2A_TOKEN}", SALES_MCP_URL: "http://mcp-sales:8101/mcp", SALES_MCP_TOKEN: "${SALES_MCP_TOKEN}"}
+    networks: [mesh, sales]
+  agent-marketing:
+    <<: *app
+    command: python -m mesh.agent_service marketing
+    environment: {<<: *agent-env, AGENT_PUBLIC_URL: "http://agent-marketing:8203/", MARKETING_A2A_TOKEN: "${MARKETING_A2A_TOKEN}", MARKETING_MCP_URL: "http://mcp-marketing:8104/mcp", MARKETING_MCP_TOKEN: "${MARKETING_MCP_TOKEN}"}
+    networks: [mesh, marketing]
+  agent-ops:
+    <<: *app
+    command: python -m mesh.agent_service ops
+    environment: {<<: *agent-env, AGENT_PUBLIC_URL: "http://agent-ops:8204/", OPS_A2A_TOKEN: "${OPS_A2A_TOKEN}", OPS_MCP_URL: "http://mcp-ops:8103/mcp", OPS_MCP_TOKEN: "${OPS_MCP_TOKEN}"}
+    networks: [mesh, ops]
+  agent-hr:
+    <<: *app
+    command: python -m mesh.agent_service hr
+    environment: {<<: *agent-env, AGENT_PUBLIC_URL: "http://agent-hr:8205/", HR_A2A_TOKEN: "${HR_A2A_TOKEN}", HR_MCP_URL: "http://mcp-hr:8105/mcp", HR_MCP_TOKEN: "${HR_MCP_TOKEN}"}
+    networks: [mesh, hr]
+
+  # ---------------------------------------------------------------- coordinator and dashboard
+  api:
+    <<: *app
+    build: .
+    command: python -m api.server
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8000}:8000"     # reachable from this Mac only
+    environment:
+      <<: *db-env
+      API_HOST: 0.0.0.0
+      FINANCE_A2A_TOKEN: ${FINANCE_A2A_TOKEN:?run scripts/make_env.sh first}
+      SALES_A2A_TOKEN: ${SALES_A2A_TOKEN:?run scripts/make_env.sh first}
+      MARKETING_A2A_TOKEN: ${MARKETING_A2A_TOKEN:?run scripts/make_env.sh first}
+      OPS_A2A_TOKEN: ${OPS_A2A_TOKEN:?run scripts/make_env.sh first}
+      HR_A2A_TOKEN: ${HR_A2A_TOKEN:?run scripts/make_env.sh first}
+      SIM_DB_PASSWORD: ${SIM_DB_PASSWORD}
+      MESH_DB_PASSWORD: ${MESH_DB_PASSWORD}
+      DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD}
+      FINANCE_AGENT_URL: http://agent-finance:8201/
+      SALES_AGENT_URL: http://agent-sales:8202/
+      MARKETING_AGENT_URL: http://agent-marketing:8203/
+      OPS_AGENT_URL: http://agent-ops:8204/
+      HR_AGENT_URL: http://agent-hr:8205/
+    networks: [data, mesh]
+    depends_on: {db: {condition: service_healthy}, agent-finance: {condition: service_started}, agent-sales: {condition: service_started}, agent-marketing: {condition: service_started}, agent-ops: {condition: service_started}, agent-hr: {condition: service_started}}
+
   # Python toolbox: simulator CLI and tests. Not started by `up`; use `docker compose run --rm tools ...`.
   tools:
-    build: .
+    image: orgmind-app
     profiles: ["tools"]
     env_file: .env
-    environment:
-      DB_HOST: db
-      DB_PORT: "5432"
-      DB_NAME: orgmind
+    environment: *db-env
+    networks: [data]
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - .:/app
+
+networks:
+  data:
+  mesh:
+  finance:
+  sales:
+  marketing:
+  ops:
+  hr:
 
 volumes:
   pgdata:

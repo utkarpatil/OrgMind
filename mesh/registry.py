@@ -6,6 +6,7 @@ URL, are marked as such, and are trusted less.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 from urllib.parse import urlparse
@@ -53,12 +54,25 @@ class Registry:
         for dept in DEPARTMENTS:
             url = env.get(f"{dept.upper()}_AGENT_URL")
             if url:
-                http = httpx.AsyncClient(timeout=600, headers={"Authorization": f"Bearer {env.require('A2A_TOKEN')}"})
+                token = env.require(f"{dept.upper()}_A2A_TOKEN")
+                http = httpx.AsyncClient(timeout=600, headers={"Authorization": f"Bearer {token}"})
             else:
                 url = f"http://{dept}.agent/"
                 http = httpx.AsyncClient(timeout=600, transport=httpx.ASGITransport(
                     DepartmentService(dept, llm_factory()).app(url)))
-            await self._add(dept, url, http, outside=False)
+            await self._join_when_up(dept, url, http)
+
+    async def _join_when_up(self, dept: str, url: str, http: httpx.AsyncClient, seconds: int = 60) -> None:
+        """Containers start in any order, so give an agent a minute to come up."""
+        for attempt in range(seconds):
+            try:
+                await self._add(dept, url, http, outside=False)
+                return
+            except Exception as e:
+                refused = getattr(e, "status_code", None) in (401, 403)
+                if refused or attempt == seconds - 1:
+                    raise AgentUnavailable(f"the {dept} agent at {url} could not be reached") from e
+                await asyncio.sleep(1)
 
     async def join_outside(self, url: str, http: Optional[httpx.AsyncClient] = None) -> Entry:
         parsed = urlparse(url)
