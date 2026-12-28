@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "warroom-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["DB_NAME=orgmind_test", ".venv/bin/python", "-m", "api.server", "--no-ai", "--port", "8010"],
+      "port": 8010
+    },
+    {
+      "name": "warroom",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["-m", "api.server"],
+      "port": 8000
+    }
+  ]
+}
