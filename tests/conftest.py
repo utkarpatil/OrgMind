@@ -6,6 +6,7 @@ import pytest
 
 from common.env import load_env
 
+os.environ["DB_NAME"] = "orgmind_test"      # never the live company (scripts/migrate.sh creates it)
 load_env()   # on the Mac, read passwords from .env; in Docker they are already set
 
 ROLE_PASSWORD_ENV = {
@@ -18,6 +19,7 @@ ROLE_PASSWORD_ENV = {
     "hr_mcp": "HR_DB_PASSWORD",
     "evaluator": "EVALUATOR_DB_PASSWORD",
     "dashboard": "DASHBOARD_DB_PASSWORD",
+    "mesh_service": "MESH_DB_PASSWORD",
 }
 
 

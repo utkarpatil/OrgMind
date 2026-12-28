@@ -103,11 +103,13 @@ def diagnosis_model(metrics: Sequence[str]) -> Type[Diagnosis]:
 # Outgoing check on anything textual that leaves an agent: a second, independent layer after
 # aggregate-only tools and typed claims.
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
-LONG_NUMBER = re.compile(r"\b\d{6,}\b")
+LONG_NUMBER = re.compile(r"(?<![\d.])\d{6,}\b")          # not the decimals of a fraction
+EVIDENCE_REF = re.compile(r"\b[a-z][a-z0-9_-]*-ev-\d+\b")
 ID_FIELD = re.compile(r"\b(customer|employee)_?id\b", re.IGNORECASE)
 
 
 def outgoing_violations(text: str) -> List[str]:
+    text = EVIDENCE_REF.sub("", text)          # evidence ids are opaque and meant to be shared
     found = []
     if EMAIL.search(text):
         found.append("email address")

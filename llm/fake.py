@@ -42,3 +42,26 @@ class ScriptedClient:
         message = SimpleNamespace(content=step.get("content", ""), tool_calls=calls or None)
         usage = SimpleNamespace(prompt_tokens=100, completion_tokens=20)
         return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=usage)
+
+
+class RuleClient:
+    """A stand-in "model" for tests of the whole mesh: uses no extra tools, and claims the
+    first clear changes in the scan it was shown."""
+
+    def __init__(self):
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    @staticmethod
+    def _create(**kwargs):
+        text = "Done."
+        if kwargs.get("response_format"):
+            prompt = next(m["content"] for m in kwargs["messages"] if m["role"] == "user")
+            scan = next(line for line in prompt.splitlines() if "find_changes: {" in line)
+            alias = scan[1:scan.index("]")]
+            rows = json.loads(scan[scan.index("{"):])["changes"]
+            picked = {r["metric"]: r for r in reversed(rows)}          # strongest row of each metric
+            text = json.dumps({"signal_found": True, "suspected_cause": "unknown", "confidence": 0.5, "summary": "",
+                               "claims": [{"metric": r["metric"], "segment": r["segment"], "confidence": 0.8,
+                                           "evidence_id": alias} for r in list(picked.values())[-4:]]})
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text, tool_calls=None))],
+                               usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20))
