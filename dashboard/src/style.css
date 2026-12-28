@@ -24,7 +24,7 @@ button:hover:not(:disabled) { border-color: var(--ink-2); }
 header { display: flex; align-items: center; gap: 12px; padding: 12px 0; flex-wrap: wrap; }
 nav { display: flex; gap: 4px; } nav button { border-color: transparent; background: none; }
 nav button[aria-current] { border-color: var(--line); background: var(--surface); font-weight: 600; }
-.grow { flex: 1; } .day { font-variant-numeric: tabular-nums; min-width: 56px; }
+.grow { flex: 1; } .badge { border: 1px solid var(--warn); border-radius: 6px; padding: 2px 8px; font-size: 12px; } .day { font-variant-numeric: tabular-nums; min-width: 56px; }
 .phase::before { content: '●'; margin-right: 6px; color: var(--ink-2); }
 .phase.investigating::before, .phase.verifying::before { color: var(--s1); } .phase.deciding::before { color: var(--warn); }
 .loading { padding: 40px; text-align: center; color: var(--ink-2); }

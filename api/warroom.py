@@ -29,7 +29,7 @@ class Conflict(RuntimeError):
 
 class WarRoom:
     def __init__(self, seed: int = 7, registry: Optional[Registry] = None, llm_factory=LLM,
-                 day_seconds: float = DAY_SECONDS):
+                 day_seconds: float = DAY_SECONDS, ai: bool = True):
         self.seed, self.day_seconds, self.llm_factory = seed, day_seconds, llm_factory
         self.registry = registry or Registry()
         self.world = World(seed)
@@ -39,6 +39,7 @@ class WarRoom:
         self.listeners: set = set()
         self.investigation: Optional[Investigation] = None
         self.leaks = 0
+        self.ai = ai                                   # False: a rule-based stand-in, and the page says so
         self.error: Optional[str] = None
         self._decision: Optional[asyncio.Future] = None
         self._tasks: List[asyncio.Task] = []
@@ -68,7 +69,7 @@ class WarRoom:
 
     def status(self) -> dict:
         inv = self.investigation
-        return {"day": self.world.day, "running": self.running, "phase": self.phase, "leaks": self.leaks,
+        return {"day": self.world.day, "running": self.running, "phase": self.phase, "leaks": self.leaks, "ai": self.ai,
                 "error": self.error, "investigation_id": inv.id if inv else None,
                 "proposal": inv.proposal.as_dict() if inv and inv.proposal and self.phase == "deciding" else None,
                 "broken": self.world.fault.type if self.world.fault.type != "none" and self.world.fault.fix_day is None

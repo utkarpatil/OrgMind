@@ -215,7 +215,7 @@ def main() -> None:
     if a.no_ai:
         from llm.client import LLM, LLMConfig
         from llm.fake import RuleClient
-        factory = {"llm_factory": lambda: LLM(LLMConfig(model="rules"), client=RuleClient())}
+        factory = {"ai": False, "llm_factory": lambda: LLM(LLMConfig(model="rules"), client=RuleClient())}
     uvicorn.run(create_app(WarRoom(a.seed, **factory)), host=a.host, port=a.port, log_level="warning")
 
 

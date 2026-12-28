@@ -109,6 +109,7 @@ export default function App() {
         <nav>{[['room', 'War room'], ['learning', 'Learning'], ['privacy', 'Privacy']].map(([k, t]) =>
           <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t}</button>)}</nav>
         <span className="grow" />
+        {!state.ai && <span className="badge">Stand-in mode: no AI model</span>}
         <span className={`phase ${state.phase}`}>{PHASES[state.phase]}</span>
         <span className="day">Day {state.day}</span>
         <button onClick={() => act('/api/clock', { running: !state.running })}>{state.running ? 'Pause' : 'Run'}</button>
