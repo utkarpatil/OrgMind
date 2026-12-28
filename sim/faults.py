@@ -261,3 +261,60 @@ FAULTS: Dict[str, type] = {
     cls.type: cls
     for cls in (CampaignPaused, PricingBug, AdFraud, PaymentFailure, SupplierDelay, StaffQuit)
 }
+
+
+# ---------------------------------------------------------------------- coincidences
+# Harmless things that also happen around the time of an incident. Real companies never
+# change just one thing at once, so an investigator must tell what matters from what does not.
+# Each is a tiny, unintended-looking version of a fault, too small to dent profit by itself.
+COINCIDENCES: Dict[str, dict] = {
+    "campaign_paused": {"channel": "social"},            # one small campaign ends as planned
+    "pricing_bug": {"product": "C", "factor": 0.94},     # a planned small discount
+    "ad_fraud": {"channel": "social", "multiplier": 1.6},   # a burst of curious, useless clicks
+    "payment_failure": {"method": "bank", "fail_rate": 0.06},
+    "supplier_delay": {"extra_days": 2},                 # late, but within the safety stock
+    "staff_quit": {"count": 2},                          # the warehouse has spare capacity
+}
+
+
+def coincidence(rng: random.Random, fault: Fault) -> Fault:
+    """A harmless event of a different kind from the fault, starting within three days of it."""
+    kind = rng.choice([k for k in COINCIDENCES if k != fault.type])
+    params = dict(COINCIDENCES[kind])
+    if kind in ("campaign_paused", "ad_fraud"):
+        params["region"] = rng.choice(("North", "South", "East", "West"))
+    if kind == "supplier_delay":
+        params["supplier"] = rng.choice(("Acme Supply", "Borealis Parts"))
+    return FAULTS[kind](start_day=max(0, fault.start_day + rng.randint(-3, 3)), **params)
+
+
+class Together:
+    """Several events at once, seen by the simulator as one."""
+
+    def __init__(self, events: List[Fault]):
+        self.events = events
+
+    def campaign_paused(self, day, region, channel):
+        return any(e.campaign_paused(day, region, channel) for e in self.events)
+
+    def fraud_multiplier(self, day, region, channel):
+        return max(e.fraud_multiplier(day, region, channel) for e in self.events)
+
+    def price_factor(self, day, product):
+        return min(e.price_factor(day, product) for e in self.events)
+
+    def payment_fail_rate(self, day, method):
+        rates = [r for r in (e.payment_fail_rate(day, method) for e in self.events) if r is not None]
+        return max(rates) if rates else None
+
+    def supplier_extra_days(self, day, supplier):
+        return max(e.supplier_extra_days(day, supplier) for e in self.events)
+
+    def warehouse_departures(self, day):
+        return sum(e.warehouse_departures(day) for e in self.events)
+
+    def warehouse_hires(self, day):
+        return sum(e.warehouse_hires(day) for e in self.events)
+
+    def warehouse_temp_hires(self, day):
+        return sum(e.warehouse_temp_hires(day) for e in self.events)

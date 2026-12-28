@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Deque, Dict, List, Optional
 
 from . import config as C
-from .faults import Fault, NoFault
+from .faults import Fault, NoFault, Together
 from .names import email_for, person_name
 
 # Table -> columns, in an order where referenced tables come first.
@@ -133,9 +133,10 @@ class SimResult:
 
 
 class Company:
-    def __init__(self, seed: int, fault: Optional[Fault] = None):
+    def __init__(self, seed: int, fault: Optional[Fault] = None, side_events: Optional[List[Fault]] = None):
         self.seed = seed
         self.fault = fault or NoFault()
+        self.side_events = list(side_events or [])      # harmless coincidences, not the answer
         self.day = 0
         self.tables: Dict[str, list] = {t: [] for t in TABLE_COLUMNS}
         self.kpis: List[dict] = []
@@ -197,7 +198,7 @@ class Company:
 
     # ------------------------------------------------------------------ one day
     def step(self) -> dict:
-        d, f, s = self.day, self.fault, self.seed
+        d, f, s = self.day, Together([self.fault, *self.side_events]), self.seed
 
         # 1. HR
         leaving = f.warehouse_departures(d)
@@ -393,8 +394,9 @@ class Company:
              po.arrived_day) for po in self.pos]
 
 
-def run(seed: int, n_days: int, fault: Optional[Fault] = None) -> SimResult:
-    company = Company(seed, fault)
+def run(seed: int, n_days: int, fault: Optional[Fault] = None,
+        side_events: Optional[List[Fault]] = None) -> SimResult:
+    company = Company(seed, fault, side_events)
     for _ in range(n_days):
         company.step()
     company.finalize()
