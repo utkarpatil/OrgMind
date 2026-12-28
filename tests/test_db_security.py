@@ -14,7 +14,7 @@ from psycopg import errors  # noqa: E402
 DEPARTMENTS = {"sales": "sales_mcp", "finance": "finance_mcp", "ops": "ops_mcp",
                "marketing": "marketing_mcp", "hr": "hr_mcp"}
 PROTECTED_SCHEMAS = ("meta", "answer_key", "sales", "finance", "ops", "marketing", "hr",
-                     "eventlog", "evidence")
+                     "eventlog", "evidence", "board", "learning")
 
 
 def tables_in(conn, schema):

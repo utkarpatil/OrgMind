@@ -1,15 +1,21 @@
 #!/bin/bash
 # Creates .env from .env.example, replacing every "change-me" with a random password.
+# If .env exists, only adds settings it is missing; existing values are never changed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [ -f .env ]; then echo ".env already exists; leaving it alone."; exit 0; fi
+umask 077
+touch .env
+added=0
 while IFS= read -r line; do
-  if [[ "$line" == *"=change-me"* ]]; then
-    key="${line%%=*}"
-    echo "$key=$(openssl rand -hex 16)"
-  else
-    echo "$line"
+  key="${line%%=*}"
+  if [[ "$line" == \#* || -z "$line" || "$line" != *=* ]]; then
+    [ -s .env ] && [ "$added" = 0 ] && continue
+    continue
   fi
-done < .env.example > .env
+  grep -q "^$key=" .env && continue
+  if [[ "$line" == *"=change-me"* ]]; then echo "$key=$(openssl rand -hex 16)" >> .env
+  else echo "$line" >> .env; fi
+  added=$((added + 1))
+done < .env.example
 chmod 600 .env
-echo "Wrote .env with fresh random passwords."
+echo ".env ready ($added setting(s) added)."
