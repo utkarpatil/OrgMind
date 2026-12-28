@@ -82,7 +82,41 @@ Known limits:
 ## Results
 
 <!-- results -->
-The benchmark is still running.
+240 runs: 60 incidents, each given to four setups. Three incidents (all ad fraud) raised no alarm,
+so nobody investigated them; the figures cover the other 57. Agents learned on the first half and
+were then tested, with learning frozen, on fault variants they had not seen. Those 28 unseen
+incidents, as averages with 95% intervals:
+
+| | No AI model, rules only | One AI agent, sees all data | Five agents, learning off | Five agents, learning on |
+|---|---|---|---|---|
+| Right cause first time | 75% [57, 89] | 64% [46, 82] | 79% [61, 93] | 89% [75, 100] |
+| Right cause in top 3 | 100% | 64% | 100% | 100% |
+| Company recovered* | 100% | 64% | 100% | 100% |
+| Model time per incident | 0 s | 45 s | 68 s | 58 s |
+| Tokens per incident | 531 | 10,005 | 11,217 | 8,564 |
+
+\* Not a like-for-like row: the single agent gets one fix, the other setups up to three.
+
+What this does and does not show:
+
+- **Learning saves work.** On the same unseen incidents it used 24% fewer tokens (2,653 fewer
+  [1,729, 3,614]) and 10 s less model time [4, 16].
+- **Learning may not improve accuracy.** The gain was 11 points, but the interval [-4, +25]
+  includes zero. During the learning half it was 3 points lower [-14, +7].
+- **Five private agents beat one agent that sees everything**, by 23 points with learning off
+  [7, 39] over all 57 incidents. Both use the same small 8B model, and the single agent mostly
+  failed by answering "unknown". A larger model could change this.
+- **The AI model itself adds little to accuracy.** With learning off, the five agents beat the
+  rules-only version by 2 points [-5, +9] over all 57. Most of the accuracy comes from the
+  statistics and the cause-and-effect map. With learning on they led by 14 points [4, 29] on the
+  unseen half, but rules with learning was never tested, so that cannot be credited to the model.
+- **When the five agents were wrong first time, they always blamed the harmless coincidence** in that
+  incident. Payment failures (6 of 10 right) and pricing bugs (5 of 10, or 7 with learning) were
+  hardest. The single agent got all 10 pricing bugs right.
+- **No planted secret leaked** in any run.
+
+Limits: one simulated company, six fault types, and a single learning history, so the intervals do
+not cover how much a different order of training incidents would matter.
 <!-- /results -->
 
 ```bash

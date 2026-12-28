@@ -53,6 +53,7 @@ function Benchmark({ data }) {
             })}</tr>)}</tbody></table>
         </div>
       ))}
+      <p className="quiet">“Company recovered” is not like for like: the single agent gets one fix, the other setups up to three. Where intervals overlap widely, the difference may be chance.</p>
     </>
   )
 }
@@ -71,7 +72,7 @@ export default function Learning({ phase, onError }) {
     <main className="stack">
       <div className="two">
         <div className="card scroll"><h2>Trust map</h2><p className="quiet">How often each department turned out to help, by kind of problem.</p><Trust rows={data.trust} /></div>
-        <div className="card"><h2>Playbook</h2>
+        <div className="card scroll"><h2>Playbook</h2>
           {!data.playbook.length ? <p className="quiet">No confirmed fixes yet.</p> :
             <table><thead><tr><th>Finance sees</th><th>Cause</th><th>Worked</th><th>Failed</th><th>Status</th></tr></thead>
               <tbody>{data.playbook.map((p) => <tr key={p.topic + p.cause}><td>{topicName(p.topic)}</td><td>{causeName(p.cause)}</td><td>{p.wins}</td><td>{p.losses}</td><td>{p.status}</td></tr>)}</tbody></table>}
