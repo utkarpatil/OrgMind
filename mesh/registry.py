@@ -53,7 +53,7 @@ class Registry:
         for dept in DEPARTMENTS:
             url = env.get(f"{dept.upper()}_AGENT_URL")
             if url:
-                http = httpx.AsyncClient(timeout=600)
+                http = httpx.AsyncClient(timeout=600, headers={"Authorization": f"Bearer {env.require('A2A_TOKEN')}"})
             else:
                 url = f"http://{dept}.agent/"
                 http = httpx.AsyncClient(timeout=600, transport=httpx.ASGITransport(

@@ -4,7 +4,8 @@
 
 Serves an Agent Card at /.well-known/agent-card.json and A2A over JSON-RPC at /. Requests
 must be one of the typed forms in mesh/messages.py; anything else, including free text, is
-rejected without reaching the model.
+rejected without reaching the model. Over the network, callers also need A2A_TOKEN, which only
+the coordinator has, so nobody else can send an agent work or feed its memory false lessons.
 """
 from __future__ import annotations
 
@@ -24,7 +25,9 @@ from starlette.applications import Starlette
 
 from agents.agent import DEPARTMENTS, DepartmentAgent
 from agents.schemas import outgoing_violations
+from common import env
 from llm.client import LLM
+from mcp_servers.http import BearerGate
 from sim.causal_map import NODES, root_candidates
 
 from .messages import REQUEST, FeedbackReply, FeedbackRequest, HealthReply, HealthRequest, InvestigateReply
@@ -132,7 +135,7 @@ def main() -> None:
     a = ap.parse_args()
     port = a.port or PORTS[a.dept]
     app = DepartmentService(a.dept).app(a.public_url or f"http://127.0.0.1:{port}/")
-    uvicorn.run(app, host=a.host, port=port, log_level="warning")
+    uvicorn.run(BearerGate(app, env.require("A2A_TOKEN")), host=a.host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

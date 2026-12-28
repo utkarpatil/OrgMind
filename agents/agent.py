@@ -295,6 +295,8 @@ class DepartmentAgent:
             return {"diagnosis": {"signal_found": False, "suspected_cause": "unknown", "confidence": 0.0,
                                   "summary": ""}, "claims": [], "dropped_claims": [], "checks": notes}
         d = dict(d)
+        # The model writes this number freely. One digit is all it needs; more could carry a secret.
+        d["confidence"] = round(d["confidence"], 1)
         by_alias = {e["alias"]: e for e in state["tool_log"] if e["alias"]}
         claims, dropped, seen = [], [], set()
         for draft in d.pop("claims"):
@@ -308,7 +310,7 @@ class DepartmentAgent:
                 seen.add(key)
                 claims.append(Claim(metric=row["metric"], node=row["node"], segment=row["segment"],
                                     direction=row["direction"], change_pct=row.get("change_pct"),
-                                    confidence=draft["confidence"], evidence_id=entry["evidence_id"]).model_dump())
+                                    confidence=round(draft["confidence"], 1), evidence_id=entry["evidence_id"]).model_dump())
         if d["signal_found"] and not claims:
             d["signal_found"] = False
             notes.append("no claim matched a clear change in the evidence, so no signal is reported")

@@ -168,11 +168,9 @@ def create_app(room: Optional[WarRoom] = None) -> FastAPI:
 
     @app.get("/api/investigations/{investigation_id}")
     def timeline(investigation_id: str):
-        rows = read("SELECT ts, kind, actor, payload FROM board.timeline WHERE investigation_id = %s "
+        # empty for a case that has only just been opened
+        return read("SELECT ts, kind, actor, payload FROM board.timeline WHERE investigation_id = %s "
                     "ORDER BY step_id", (investigation_id,))
-        if not rows:
-            raise HTTPException(404, "No such investigation.")
-        return rows
 
     @app.get("/api/learning")
     def learning():

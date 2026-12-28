@@ -24,14 +24,14 @@ class BearerGate:
 
     def __init__(self, app, token: str):
         if not token:
-            raise RuntimeError("an MCP server needs a token to run over HTTP")
+            raise RuntimeError("a service needs a token to run over HTTP")
         self.app, self.expected = app, f"Bearer {token}".encode()
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             given = dict(scope["headers"]).get(b"authorization", b"")
             if not hmac.compare_digest(given, self.expected):
-                body = json.dumps({"error": "not authorised for this department's data"}).encode()
+                body = json.dumps({"error": "not authorised"}).encode()
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"application/json")]})
                 await send({"type": "http.response.body", "body": body})
