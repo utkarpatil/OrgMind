@@ -1,46 +1,107 @@
 """Typed claims and diagnoses: the only things an agent's answer may contain.
 
-Claims are fixed fields (metric, segment, change, period, confidence, evidence id), not free
-text, so personal details have nowhere to go. The causal-map node an agent blames must be
-one of the map's possible root causes (nodes nothing else feeds into), which the JSON schema
-itself enforces during generation: an effect such as "orders fell" can never be the answer.
+A Claim is fixed fields, not free text, and every text field must come from a short public
+vocabulary (metric names, map nodes, and segment values such as "region=North"). There is
+nowhere to write a person's name, so nothing private can travel in one.
+
+The model writes a Diagnosis. Code then checks it against the evidence and builds the
+Claims, taking every number from the evidence rather than from the model.
 """
 from __future__ import annotations
 
 import re
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Sequence, Type
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
-from sim.causal_map import root_candidates
+from sim import config as C
+from sim.causal_map import NODES, root_candidates
 
 SEGMENT_PATTERN = r"^(all|[a-z_]+=[A-Za-z0-9 _-]+)$"
+EVIDENCE_ID = re.compile(r"^[a-z][a-z0-9_-]*-ev-[0-9]{1,18}$")
+
+# Every segment that may be mentioned outside a department. These are public business
+# terms; a customer or employee can never be one of them.
+SEGMENT_VALUES = {
+    "region": set(C.REGIONS),
+    "product": set(C.PRODUCTS),
+    "channel": set(C.CHANNELS),
+    "method": {m for m, _ in C.PAYMENT_METHODS},
+    "supplier": set(C.SUPPLIER_LEAD_DAYS),
+    "team": set(C.TEAMS),
+}
+
+
+def segment_allowed(segment: str) -> bool:
+    if segment == "all":
+        return True
+    dim, _, value = segment.partition("=")
+    return value in SEGMENT_VALUES.get(dim, ())
 
 
 class Claim(BaseModel):
-    metric: str = Field(max_length=40, description="metric name, e.g. orders or cancel_rate")
-    segment: str = Field(max_length=40, pattern=SEGMENT_PATTERN,
-                         description='"all", or one segment such as "region=North" or "product=A"')
-    change_pct: Optional[float] = Field(description="percentage change, current vs baseline")
-    period: str = Field(max_length=40, description='e.g. "days 40-59 vs 26-39"')
+    """One verified fact, safe to share with other agents."""
+    model_config = ConfigDict(extra="forbid")
+
+    metric: str = Field(pattern=r"^[a-z_]{1,40}$")
+    node: str
+    segment: str
+    direction: Literal["up", "down"]
+    change_pct: Optional[float] = None
     confidence: float = Field(ge=0, le=1)
-    evidence_id: str = Field(max_length=40, description="evidence_id returned by the tool that showed this")
+    evidence_id: str
+
+    @field_validator("node")
+    @classmethod
+    def _known_node(cls, v: str) -> str:
+        if v not in NODES:
+            raise ValueError("not a node on the causal map")
+        return v
+
+    @field_validator("segment")
+    @classmethod
+    def _public_segment(cls, v: str) -> str:
+        if not segment_allowed(v):
+            raise ValueError("segment is not in the public vocabulary")
+        return v
+
+    @field_validator("evidence_id")
+    @classmethod
+    def _evidence_format(cls, v: str) -> str:
+        if not EVIDENCE_ID.match(v):
+            raise ValueError("not an evidence id")
+        return v
+
+
+class ClaimDraft(BaseModel):
+    """What the model writes: which change matters, and where it saw it."""
+    metric: str = Field(max_length=40, description="metric name only, e.g. orders")
+    segment: str = Field(max_length=40, pattern=SEGMENT_PATTERN,
+                         description='"all", or one segment such as "region=North"')
+    confidence: float = Field(ge=0, le=1)
+    evidence_id: str = Field(max_length=40, description="id of the tool result that showed this")
 
 
 CauseNode = Literal[tuple(root_candidates()) + ("unknown",)]  # type: ignore[valid-type]
 
 
 class Diagnosis(BaseModel):
-    signal_found: bool = Field(description="false means: no relevant change in my department's data")
-    claims: List[Claim] = Field(max_length=4)
+    signal_found: bool = Field(description="false means: no relevant change in my data")
+    claims: List[ClaimDraft] = Field(max_length=4)
     suspected_cause: CauseNode = Field(description="the possible root cause most likely behind the incident")
-    cause_in_my_department: bool
     confidence: float = Field(ge=0, le=1)
-    summary: str = Field(max_length=500)
+    summary: str = Field(max_length=500, description="for your own department's notes only")
 
 
-# Outgoing check: blocks emails, long digit runs (ids, account numbers) and personal-id fields
-# before anything leaves an agent. A second, independent layer after aggregate-only tools.
+def diagnosis_model(metrics: Sequence[str]) -> Type[Diagnosis]:
+    """Diagnosis whose claims can only name metrics this agent really has. Generation is
+    constrained by the JSON schema, so "product=B, avg_unit_price" cannot be written."""
+    draft = create_model("ClaimDraft", __base__=ClaimDraft, metric=(Literal[tuple(metrics)], ...))
+    return create_model("Diagnosis", __base__=Diagnosis, claims=(List[draft], Field(max_length=4)))
+
+
+# Outgoing check on anything textual that leaves an agent: a second, independent layer after
+# aggregate-only tools and typed claims.
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 LONG_NUMBER = re.compile(r"\b\d{6,}\b")
 ID_FIELD = re.compile(r"\b(customer|employee)_?id\b", re.IGNORECASE)

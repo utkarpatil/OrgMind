@@ -90,11 +90,22 @@ class Department:
                 (self.dept, investigation_id, Jsonb(json.loads(json.dumps(content, default=str))))).fetchone()
         return f"{self.dept}-ev-{row[0]}"
 
+    def log_event(self, investigation_id: str, tool: str, status: str) -> None:
+        """Operational log: which tool ran, never its arguments or results."""
+        with self.connect() as conn:
+            conn.execute("INSERT INTO eventlog.events (investigation_id, kind, tool_name, status) "
+                         "VALUES (%s, 'tool_call', %s, %s)", (investigation_id, tool, status))
+
     def respond(self, ctx, tool: str, args: dict, result: Any) -> dict:
         """Minimize a tool result, file it as evidence, and return it with its evidence id."""
-        safe = self.minimize(result)
         investigation_id = investigation_from(ctx)
+        try:
+            safe = self.minimize(result)
+        except PrivacyViolation:
+            self.log_event(investigation_id, tool, "blocked")
+            raise
         evidence_id = self.file_evidence(investigation_id, tool, args, safe)
+        self.log_event(investigation_id, tool, "ok")
         return {"evidence_id": evidence_id, **(safe if isinstance(safe, dict) else {"result": safe})}
 
 

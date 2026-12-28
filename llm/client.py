@@ -6,21 +6,26 @@ so changing provider is a matter of .env settings (LLM_BASE_URL, LLM_MODEL, LLM_
 Every call:
   * runs at a fixed temperature and seed (defaults 0 and 7) for repeatable runs;
   * is counted (calls, tokens, seconds) in LLM.stats;
-  * goes through a Tape, so a run can be recorded and replayed exactly.
+  * goes through a Tape, so a run can be recorded and replayed exactly;
+  * can use a reply cache (LLM_CACHE_DIR). At temperature 0 the same prompt gets the same
+    answer, so evaluation need not pay for it twice. A cached reply still counts its
+    original tokens and seconds, so reported costs are what a live run would have paid.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Type, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from common import env
 
-from .tape import Tape
+from .tape import Tape, request_key
 
 T = TypeVar("T", bound=BaseModel)
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
@@ -75,6 +80,7 @@ class LLMStats:
     completion_tokens: int = 0
     seconds: float = 0.0
     json_retries: int = 0
+    cache_hits: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -103,6 +109,8 @@ class LLM:
         self.config = config or LLMConfig.from_env()
         self.tape = tape or Tape()
         self.stats = LLMStats()
+        cache = env.get("LLM_CACHE_DIR")
+        self.cache_dir = Path(cache) if cache and client is None else None
         if client is None:
             from openai import OpenAI
             client = OpenAI(base_url=self.config.base_url, api_key=self.config.api_key,
@@ -131,11 +139,25 @@ class LLM:
             "seconds": round(time.monotonic() - start, 3),
         }
 
+    def _cached(self, request: dict, messages, tools, schema) -> dict:
+        if not self.cache_dir:
+            return self._live(messages, tools, schema)
+        path = self.cache_dir / f"{request_key(request)}.json"
+        if path.exists():
+            self.stats.cache_hits += 1
+            return json.loads(path.read_text())
+        raw = self._live(messages, tools, schema)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(raw))
+        tmp.replace(path)
+        return raw
+
     def chat(self, messages: List[dict], tools: Optional[List[dict]] = None,
              schema: Optional[dict] = None) -> Reply:
         request = {"model": self.config.model, "messages": messages, "tools": tools, "schema": schema,
                    "temperature": self.config.temperature, "seed": self.config.seed}
-        raw = self.tape.call("llm", request, lambda: self._live(messages, tools, schema))
+        raw = self.tape.call("llm", request, lambda: self._cached(request, messages, tools, schema))
         reply = Reply(THINK_BLOCK.sub("", raw["content"]).strip(), _parse_tool_calls(raw["tool_calls"]),
                       raw["prompt_tokens"], raw["completion_tokens"], raw["seconds"])
         self.stats.calls += 1

@@ -5,7 +5,7 @@ for real and appended. In "replay" mode calls are answered from the tape, matche
 and a hash of the request, in the order they were recorded; a request that is not on the
 tape raises TapeMiss, so a replay can never silently drift into live calls.
 
-Kinds used: "llm" (model replies), "tool" (MCP tool results), "peer" (A2A replies, Phase 3).
+Kinds used: "llm" (model replies), "tool" (MCP tool results), "peer" (A2A replies).
 """
 from __future__ import annotations
 

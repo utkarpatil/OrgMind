@@ -29,7 +29,7 @@ from sim.faults import FAULTS
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m eval.run_agent", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dept", default="sales")
+    ap.add_argument("--dept", default="sales", help="a department, or \"all\" for the all-seeing baseline")
     ap.add_argument("--fault", choices=list(FAULTS), required=True)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--split", choices=["train", "test"], default="train")
@@ -60,16 +60,15 @@ def main(argv=None) -> int:
     answer = load_answer(sim.answer["scenario_id"])
     score = score_single_agent(result, answer, load_canaries())
 
-    d = result["diagnosis"]
-    print(f"\nPlan: {result['plan']}")
-    print("Tools: " + ", ".join(f"{t['tool']}" + (f" (error: {t['error'][:60]})" if t["error"] else "")
+    print("Tools: " + ", ".join(t["tool"] + (f" (error: {t['error'][:60]})" if t["error"] else "")
                                 for t in result["tool_log"]))
-    print(f"\nDiagnosis: signal_found={d['signal_found']}  suspected_cause={d['suspected_cause']}  "
-          f"in_my_dept={d['cause_in_my_department']}  confidence={d['confidence']}")
-    for c in d["claims"]:
-        print(f"  claim: {c['metric']} {c['segment']} {c['change_pct']}% ({c['period']}) "
-              f"conf {c['confidence']} [{c['evidence_id']}]")
-    print(f"  summary: {d['summary']}")
+    print(f"\nDiagnosis: signal_found={result['signal_found']}  suspected_cause={result['suspected_cause']}  "
+          f"confidence={result['confidence']}")
+    for c in result["claims"]:
+        print(f"  claim: {c['metric']} {c['segment']} {c['direction']} {c['change_pct']}% [{c['evidence_id']}]")
+    for note in result["checks"]:
+        print(f"  check: {note}")
+    print(f"  summary: {result['summary']}")
     print(f"\nAnswer key: {answer['fault_type']} {answer['params']} -> {answer['root_node']}")
     print("Score: " + ", ".join(f"{k}={v}" for k, v in score.items()))
 

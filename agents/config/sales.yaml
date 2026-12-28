@@ -1,22 +1,15 @@
 dept: sales
 display_name: Sales
-# In-process MCP server (module:attribute), used when no URL is given.
-mcp_server: mcp_servers.sales.server:mcp
-mcp_url: null                 # e.g. http://127.0.0.1:8101/mcp to use the HTTP server
-max_tool_calls: 6
-# Causes inside this department, and the claim metrics that can support blaming them.
-# Blame on a cause here is withdrawn unless a claim on one of these metrics checks out.
-own_causes:
-  sales.unit_price: [avg_unit_price, unit_price, price]
+max_tool_calls: 3
 role: |
   You are the Sales department's analyst at a small online retailer. You can see only Sales
   data: orders by day, region and product, order outcomes (cancelled at checkout, refunded,
-  shipped) and the price list. You cannot see marketing, finance, operations or HR data.
-  Your job in an incident: find what changed in Sales data, say whether the root cause is
-  inside Sales, and if not, which part of the company it most likely comes from.
+  shipped) and the price list.
+  You cannot see marketing, finance, operations or HR data.
+  Your job in an incident: find what changed in your data, and say which possible root cause
+  on the company map best explains it, whether that is in your department or another.
 hints:
-  - Start with find_changes to see the biggest changes between the two periods.
-  - If prices might matter, call price_changes; a price change is a Sales-side cause.
-  - If one region or product dominates, confirm it with compare_periods or daily_series.
+  - If prices might matter, call price_changes to see the exact change.
+  - If one region or product dominates, confirm it with compare_periods.
 # Hints say how to use the tools, never which cause goes with which symptom: that knowledge
-# is what agents must learn (Phase 5 playbook), so the learning curve stays meaningful.
+# is what agents must learn from past cases, so the learning curve stays meaningful.

@@ -41,6 +41,7 @@ EDGES = [
     ("sales.orders", "finance.costs", 1),
     ("sales.orders", "ops.backlog", 1),
     ("sales.cancellations", "finance.revenue", -1),
+    ("sales.cancellations", "finance.costs", -1),   # a cancelled order costs no goods
     ("finance.payment_success_rate", "sales.cancellations", -1),
     ("finance.payment_success_rate", "finance.revenue", 1),
     ("ops.supplier_lead_time", "ops.stock_level", -1),
@@ -49,10 +50,40 @@ EDGES = [
     ("hr.warehouse_headcount", "finance.costs", 1),
     ("ops.fulfillment_capacity", "ops.backlog", -1),
     ("ops.backlog", "finance.refunds", 1),
+    ("ops.backlog", "sales.cancellations", 1),      # long delivery estimates put buyers off
     ("finance.revenue", "finance.profit", 1),
     ("finance.refunds", "finance.profit", -1),
     ("finance.costs", "finance.profit", -1),
 ]
+
+
+# Which way each possible root cause moves when it is hurting the company.
+PROBLEM_DIRECTION = {
+    "marketing.campaign_active": "down",
+    "marketing.click_fraud": "up",
+    "sales.unit_price": "down",
+    "finance.payment_success_rate": "down",
+    "ops.supplier_lead_time": "up",
+    "hr.warehouse_headcount": "down",
+}
+
+
+def predicted_directions(root: str) -> dict:
+    """node -> set of directions ("up"/"down") it could move if `root` is the problem,
+    following every path on the map. Both directions means the map cannot tell."""
+    flip = {"up": "down", "down": "up"}
+    out = {root: {PROBLEM_DIRECTION[root]}}
+    frontier = [(root, PROBLEM_DIRECTION[root])]
+    while frontier:
+        node, direction = frontier.pop()
+        for a, b, sign in EDGES:
+            if a != node:
+                continue
+            d = direction if sign > 0 else flip[direction]
+            if d not in out.setdefault(b, set()):
+                out[b].add(d)
+                frontier.append((b, d))
+    return out
 
 
 def root_candidates() -> list:

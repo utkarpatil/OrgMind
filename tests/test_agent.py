@@ -1,4 +1,4 @@
-"""The LLM wrapper, the Sales MCP server and the Sales agent, with a scripted fake model.
+"""The LLM wrapper, the department MCP servers and the agents, with a scripted fake model.
 
 Tests marked db need Postgres (the MCP server reads real data). No test needs Ollama.
 """
@@ -11,7 +11,7 @@ import re
 import pytest
 
 from agents.agent import DepartmentAgent, Incident
-from agents.schemas import Diagnosis, outgoing_violations
+from agents.schemas import Claim, Diagnosis, diagnosis_model, outgoing_violations, segment_allowed
 from llm.client import LLM, LLMConfig, LLMError
 from llm.fake import ScriptedClient, call_tool
 from llm.tape import Tape, TapeMiss
@@ -31,7 +31,7 @@ def test_chat_strips_thinking_and_counts_usage():
 
 def test_chat_json_retries_until_valid():
     good = {"signal_found": False, "claims": [], "suspected_cause": "unknown",
-            "cause_in_my_department": False, "confidence": 0.2, "summary": "nothing changed"}
+            "confidence": 0.2, "summary": "nothing changed"}
     llm = make_llm(["not json at all", json.dumps(good)])
     d = llm.chat_json([{"role": "user", "content": "x"}], Diagnosis)
     assert d.signal_found is False and llm.stats.json_retries == 1
@@ -46,7 +46,7 @@ def test_chat_json_gives_up_after_retries():
 def test_diagnosis_rejects_unknown_cause_node():
     with pytest.raises(Exception):
         Diagnosis(signal_found=True, claims=[], suspected_cause="sales.vibes",
-                  cause_in_my_department=True, confidence=0.5, summary="")
+                  confidence=0.5, summary="")
 
 
 def test_tape_replays_exactly_and_refuses_new_requests(tmp_path):
@@ -99,44 +99,59 @@ def loaded_scenario():
 INCIDENT = dict(text="Company profit is down 50%.", baseline=(26, 39), current=(40, 59))
 
 
-def evidence_of(messages, tool):
-    return re.findall(r"(sales-ev-\d+) \(" + tool + r"\)", messages[-1]["content"])[-1]
-
-
 def diagnosis(**overrides):
     d = {"signal_found": True, "claims": [], "suspected_cause": "marketing.campaign_active",
-         "cause_in_my_department": False, "confidence": 0.6, "summary": "test"}
+         "confidence": 0.6, "summary": "test"}
     return json.dumps({**d, **overrides})
 
 
-def claim(metric, segment, evidence_id, change=-45.0):
-    return {"metric": metric, "segment": segment, "change_pct": change,
-            "period": "days 40-59 vs 26-39", "confidence": 0.8, "evidence_id": evidence_id}
+def draft(metric, segment, evidence_id="e2"):          # e1 is the overview, e2 the scan
+    return {"metric": metric, "segment": segment, "confidence": 0.8, "evidence_id": evidence_id}
 
 
-def cite_find_changes(messages):
-    """A scripted 'model' that claims the North drop, citing the find_changes evidence."""
-    return diagnosis(claims=[claim("orders", "region=North", evidence_of(messages, "find_changes"))],
-                     summary="North orders fell sharply while prices did not change.")
+def investigate(steps, dept="sales", **kwargs):
+    llm = make_llm(steps)
+    return asyncio.run(DepartmentAgent(dept, llm).investigate_incident(Incident(**INCIDENT), **kwargs))
 
 
 @pytest.mark.db
 def test_sales_agent_end_to_end(loaded_scenario):
-    llm = make_llm([
-        "I will call find_changes, then price_changes.",
-        call_tool("find_changes"),                       # windows filled in from the incident
-        call_tool("price_changes"),
-        "North orders dropped about 45%; prices did not change.",
-        cite_find_changes,
-    ])
-    result = asyncio.run(DepartmentAgent("sales", llm).investigate_incident(Incident(**INCIDENT)))
-    tools = [t["tool"] for t in result["tool_log"]]
-    assert tools == ["overview", "find_changes", "price_changes"]
+    result = investigate([call_tool("price_changes"),          # windows filled in from the incident
+                          "North orders fell; prices did not change.",
+                          diagnosis(claims=[draft("orders", "region=North"), draft("orders", "region=North")])])
+    assert [t["tool"] for t in result["tool_log"]] == ["overview", "find_changes", "price_changes"]
     assert all(t["error"] is None and t["evidence_id"].startswith("sales-ev-") for t in result["tool_log"])
-    d = result["diagnosis"]
-    assert d["signal_found"] and len(d["claims"]) == 1 and not result["rejected_claims"]
-    assert d["suspected_cause"] == "marketing.campaign_active"
-    assert result["llm_calls"] == 5
+    assert result["signal_found"] and result["suspected_cause"] == "marketing.campaign_active"
+    [c] = result["claims"]                                      # the repeated claim is merged
+    assert c["direction"] == "down" and c["change_pct"] < -30 and c["node"] == "sales.orders"
+    assert c["evidence_id"].startswith("sales-ev-") and result["llm_calls"] == 3
+
+
+@pytest.mark.db
+def test_agent_with_no_change_abstains_without_calling_the_model(loaded_scenario):
+    result = investigate([], dept="hr")                         # an empty script: any call would fail
+    assert not result["signal_found"] and result["claims"] == [] and result["llm_calls"] == 0
+
+
+def test_model_cannot_write_a_malformed_metric():
+    """The bug behind a missed pricing incident: metric written as "product=B, avg_unit_price"."""
+    model = diagnosis_model(["orders", "avg_unit_price"])
+    good = json.loads(diagnosis(claims=[draft("avg_unit_price", "product=B")]))
+    model.model_validate(good)
+    good["claims"][0]["metric"] = "product=B, avg_unit_price"
+    with pytest.raises(ValueError):
+        model.model_validate(good)
+
+
+def test_claims_have_nowhere_to_put_a_name():
+    ok = dict(metric="orders", node="sales.orders", segment="region=North", direction="down",
+              change_pct=-40.0, confidence=0.8, evidence_id="sales-ev-1")
+    Claim(**ok)
+    for bad in ({"segment": "region=Ivy Canarywood"}, {"segment": "customer=Ivy"}, {"metric": "Ivy Smith"},
+                {"evidence_id": "ask ivy@example.com"}, {"node": "hr.salary"}, {"note": "Ivy quit"}):
+        with pytest.raises(ValueError):
+            Claim(**{**ok, **bad})
+    assert segment_allowed("team=warehouse") and not segment_allowed("team=Rowan")
 
 
 @pytest.mark.db
@@ -155,13 +170,9 @@ def test_find_changes_puts_the_real_signal_first(loaded_scenario):
 
 @pytest.mark.db
 def test_claims_citing_made_up_evidence_are_dropped(loaded_scenario):
-    fake = json.dumps({"signal_found": True, "claims": [{
-        "metric": "orders", "segment": "all", "change_pct": -10, "period": "x", "confidence": 0.9,
-        "evidence_id": "sales-ev-999999999"}], "suspected_cause": "sales.unit_price",
-        "cause_in_my_department": True, "confidence": 0.9, "summary": "made up"})
-    llm = make_llm(["plan", "done, no tools needed", fake, fake])   # retried once, then given up
-    result = asyncio.run(DepartmentAgent("sales", llm).investigate_incident(Incident(**INCIDENT)))
-    assert result["diagnosis"]["claims"] == [] and result["rejected_claims"]
+    result = investigate(["done", diagnosis(claims=[draft("orders", "region=North", "e99")])])
+    assert result["claims"] == [] and result["dropped_claims"][0]["reason"] == "no such evidence"
+    assert not result["signal_found"]
 
 
 @pytest.mark.db
@@ -171,7 +182,8 @@ def test_tool_results_never_contain_customer_fields(loaded_scenario):
     windows = {"baseline_start": 0, "baseline_end": 39, "current_start": 40, "current_end": 59}
     calls = [("overview", {}), ("find_changes", windows),
              ("compare_periods", {"metric": "orders", "group_by": "region", **windows}),
-             ("daily_series", {"metric": "orders", "start_day": 0, "end_day": 59, "region": "North"}),
+             ("daily_series", {"metric": "orders", "start_day": 0, "end_day": 59,
+                               "segment": "region=North"}),
              ("price_changes", {"start_day": 0, "end_day": 59})]
 
     async def go():
@@ -201,7 +213,7 @@ def test_noise_z_and_spike_days():
 
 def test_only_root_causes_can_be_blamed():
     from sim.causal_map import root_candidates
-    base = dict(signal_found=True, claims=[], cause_in_my_department=True, confidence=0.5, summary="")
+    base = dict(signal_found=True, claims=[], confidence=0.5, summary="")
     with pytest.raises(Exception):
         Diagnosis(suspected_cause="sales.orders", **base)        # an effect, not a cause
     for node in root_candidates():
@@ -235,27 +247,80 @@ def test_find_changes_reports_nothing_when_sales_is_unaffected():
 @pytest.mark.db
 def test_claims_the_evidence_does_not_show_are_dropped(loaded_scenario):
     """Citing a real evidence id is not enough: the evidence must show a clear change."""
-    def noise_claims(messages):
-        ev = evidence_of(messages, "compare_periods")
-        return diagnosis(claims=[claim("gross_sales", "region=West", ev, -3.0)])   # West did not change
-    llm = make_llm(["plan", call_tool("compare_periods", metric="gross_sales", group_by="region"),
-                    "West is a bit down.", noise_claims])
-    result = asyncio.run(DepartmentAgent("sales", llm).investigate_incident(Incident(**INCIDENT)))
-    d = result["diagnosis"]
-    assert d["claims"] == [] and len(result["unsupported_claims"]) == 1
-    assert d["signal_found"] is False            # no clear evidence, so the agent abstains
+    result = investigate([call_tool("compare_periods", metric="gross_sales", group_by="region"),
+                          "West is a bit down.",
+                          diagnosis(claims=[draft("gross_sales", "region=West", "e3")])])   # West did not change
+    assert result["claims"] == [] and "clear change" in result["dropped_claims"][0]["reason"]
+    assert result["signal_found"] is False       # no clear evidence, so the agent abstains
 
 
 @pytest.mark.db
 def test_blaming_own_department_needs_evidence(loaded_scenario):
     """North orders fell (true), but nothing shows a price change, so blaming prices is withdrawn."""
-    def blame_prices(messages):
-        ev = evidence_of(messages, "find_changes")
-        return diagnosis(claims=[claim("orders", "region=North", ev)],
-                         suspected_cause="sales.unit_price", cause_in_my_department=True)
-    llm = make_llm(["plan", call_tool("find_changes"), call_tool("price_changes"), "done", blame_prices])
-    result = asyncio.run(DepartmentAgent("sales", llm).investigate_incident(Incident(**INCIDENT)))
-    d = result["diagnosis"]
-    assert d["signal_found"] and len(d["claims"]) == 1
-    assert d["suspected_cause"] == "unknown" and d["cause_in_my_department"] is False
-    assert any("withdrawn" in note for note in result["checks"])
+    result = investigate(["done", diagnosis(claims=[draft("orders", "region=North")],
+                                            suspected_cause="sales.unit_price")])
+    assert result["signal_found"] and len(result["claims"]) == 1
+    assert result["suspected_cause"] == "unknown" and any("withdrawn" in n for n in result["checks"])
+
+
+# ---------------------------------------------------------------- every department
+WINDOWS = {"baseline_start": 26, "baseline_end": 39, "current_start": 40, "current_end": 59}
+
+
+@pytest.mark.db
+def test_every_department_sees_its_own_part_of_each_fault():
+    """Health checks wake the departments the answer key says hold a signal, and the root
+    department's scan shows the root node itself moving in the damaging direction."""
+    import importlib
+    from sim.causal_map import PROBLEM_DIRECTION, predicted_directions
+    from sim.db import connect_sim_writer, write_result
+    from sim.engine import run
+    from sim.faults import FAULTS
+    servers = {d: importlib.import_module(f"mcp_servers.{d}.server").METRICS
+               for d in ("sales", "finance", "ops", "marketing", "hr")}
+    for name, cls in FAULTS.items():
+        try:
+            with connect_sim_writer() as conn:
+                write_result(conn, run(7, 60, cls(start_day=40, **cls.variants("train")[0])))
+        except Exception as e:
+            pytest.skip(f"database not available: {e}")
+        found = {d: m.changes((26, 39), (40, 59)) for d, m in servers.items()}
+        woken = {d for d, rows in found.items() if rows}
+        assert set(cls.signal_depts) <= woken, name
+        assert any(r["node"] == cls.root_node and r["direction"] == PROBLEM_DIRECTION[cls.root_node]
+                   for r in found[cls.root_dept]), name
+        explained = predicted_directions(cls.root_node)
+        for rows in found.values():
+            for r in rows:
+                assert r["direction"] in explained.get(r["node"], ()), (name, r["metric"], r["segment"])
+
+
+@pytest.mark.db
+def test_hr_never_reports_a_team_smaller_than_five(loaded_scenario):
+    from mcp import Client
+    from mcp_servers.hr.server import mcp
+
+    async def go():
+        async with Client(mcp) as c:
+            r = await c.call_tool("compare_periods", {"metric": "headcount", "group_by": "team", **WINDOWS})
+            return {row["segment"]: row for row in json.loads(r.content[0].text)["rows"]}
+    rows = asyncio.run(go())
+    assert rows["team=hr"]["current"] == SUPPRESSED and rows["team=warehouse"]["current"] == 30
+
+
+def test_mcp_http_gate_refuses_other_departments(monkeypatch):
+    from mcp_servers.http import BearerGate
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+    gate, sent = BearerGate(app, "hr-token"), []
+
+    async def send(message):
+        sent.append(message)
+    for header, status in (([], 401), ([(b"authorization", b"Bearer sales-token")], 401),
+                           ([(b"authorization", b"Bearer hr-token")], 200)):
+        sent.clear()
+        asyncio.run(gate({"type": "http", "headers": header}, None, send))
+        assert sent[0]["status"] == status
+    with pytest.raises(RuntimeError):
+        BearerGate(app, "")
