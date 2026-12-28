@@ -157,11 +157,14 @@ def main() -> int:
     ap.add_argument("--setups", default=",".join(SETUPS))
     ap.add_argument("--limit-minutes", type=float)
     ap.add_argument("--report", action="store_true")
+    ap.add_argument("--save", action="store_true", help="store the summary for the dashboard")
     a = ap.parse_args()
     if not a.report:
         asyncio.run(run_all(a.name, a.cycles, a.setups.split(","), a.limit_minutes and a.limit_minutes * 60))
-    from eval.report import print_report
+    from eval.report import print_report, save
     print_report(a.name)
+    if a.save:
+        print(f"saved {save(a.name)}")
     return 0
 
 

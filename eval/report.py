@@ -76,6 +76,12 @@ def summarize(name: str) -> dict:
     return out
 
 
+def save(name: str) -> str:
+    path = ROOT / "eval" / "results" / "benchmark.json"
+    path.write_text(json.dumps(summarize(name), indent=1) + "\n")
+    return str(path.relative_to(ROOT))
+
+
 def print_report(name: str) -> None:
     s = summarize(name)
     if not s["runs"]:
